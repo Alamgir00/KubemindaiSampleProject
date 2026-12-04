@@ -17,7 +17,7 @@ spec:
     spec:
       containers:
         - name: devops-task-board
-          image: devops-task-board:v3
+          image: devops-task-board:v4
           imagePullPolicy: Never
           ports:
             - name: http
@@ -26,6 +26,11 @@ spec:
           env:
             - name: PORT
               value: "8080"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-secret
+                  key: DATABASE_URL
           resources:
             requests:
               cpu: "100m"

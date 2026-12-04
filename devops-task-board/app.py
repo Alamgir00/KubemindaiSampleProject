@@ -1,13 +1,16 @@
-
 import json
 import logging
 import os
 import sys
 import threading
+from contextlib import closing
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
+
+import psycopg2
+from psycopg2.extras import RealDictCursor
 
 logging.basicConfig(
     level=logging.INFO,
@@ -17,7 +20,9 @@ logging.basicConfig(
 
 logger = logging.getLogger('devops-task-board')
 logger.setLevel(logging.INFO)
+
 ROOT = Path(__file__).resolve().parent
+DATABASE_URL = os.environ.get('DATABASE_URL')
 
 TASKS = [
     {'id': 1, 'title': 'Build Docker image', 'done': True},
@@ -27,6 +32,65 @@ TASKS = [
 
 LOCK = threading.Lock()
 NEXT_ID = 4
+
+
+def get_db_connection():
+    return psycopg2.connect(
+        DATABASE_URL,
+        connect_timeout=3
+    )
+
+
+def initialize_database():
+    """Create the tasks table and seed initial tasks if it is empty."""
+    with closing(get_db_connection()) as connection:
+        with connection:
+            with connection.cursor() as cursor:
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS tasks (
+                        id SERIAL PRIMARY KEY,
+                        title VARCHAR(120) NOT NULL,
+                        done BOOLEAN NOT NULL DEFAULT FALSE
+                    )
+                """)
+
+                cursor.execute("SELECT COUNT(*) FROM tasks")
+                count = cursor.fetchone()[0]
+
+                if count == 0:
+                    cursor.executemany(
+                        """
+                        INSERT INTO tasks (id, title, done)
+                        VALUES (%s, %s, %s)
+                        """,
+                        [
+                            (1, 'Build Docker image', True),
+                            (2, 'Deploy application to Kubernetes', False),
+                            (3, 'Configure Prometheus monitoring', False)
+                        ]
+                    )
+
+                    cursor.execute("""
+                        SELECT setval(
+                            pg_get_serial_sequence('tasks', 'id'),
+                            COALESCE((SELECT MAX(id) FROM tasks), 1),
+                            true
+                        )
+                    """)
+
+    logger.info('PostgreSQL database initialized successfully')
+
+
+def database_is_ready():
+    try:
+        with closing(get_db_connection()) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute('SELECT 1')
+                cursor.fetchone()
+        return True
+    except psycopg2.Error:
+        logger.exception('PostgreSQL readiness check failed')
+        return False
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -53,46 +117,68 @@ class Handler(BaseHTTPRequestHandler):
     def read_json(self):
         try:
             size = int(self.headers.get('Content-Length', '0'))
-
             if not 0 < size <= 4096:
                 return None
-
             obj = json.loads(self.rfile.read(size))
-
             return obj if isinstance(obj, dict) else None
-
         except (ValueError, json.JSONDecodeError):
             return None
 
     def do_GET(self):
         path = urlparse(self.path).path
 
-        if path in ('/healthcheck', '/readyz'):
+        if path == '/healthcheck':
             return self.respond(
                 200,
                 {
-                    'status': (
-                        'healthy'
-                        if path == '/healthcheck'
-                        else 'ready'
-                    ),
-                    'timestamp': datetime.now(
-                        timezone.utc
-                    ).isoformat()
+                    'status': 'healthy',
+                    'timestamp': datetime.now(timezone.utc).isoformat()
+                }
+            )
+
+        if path == '/readyz':
+            if DATABASE_URL and not database_is_ready():
+                return self.respond(
+                    503,
+                    {
+                        'status': 'not_ready',
+                        'error': 'PostgreSQL is unavailable'
+                    }
+                )
+
+            return self.respond(
+                200,
+                {
+                    'status': 'ready',
+                    'timestamp': datetime.now(timezone.utc).isoformat()
                 }
             )
 
         if path == '/api/tasks':
-            with LOCK:
-                tasks = [dict(t) for t in TASKS]
+            if DATABASE_URL:
+                try:
+                    with closing(get_db_connection()) as connection:
+                        with connection.cursor(
+                            cursor_factory=RealDictCursor
+                        ) as cursor:
+                            cursor.execute(
+                                'SELECT id, title, done FROM tasks ORDER BY id'
+                            )
+                            tasks = [dict(task) for task in cursor.fetchall()]
+                    return self.respond(200, {'tasks': tasks})
+                except psycopg2.Error:
+                    logger.exception('Failed to retrieve tasks from PostgreSQL')
+                    return self.respond(
+                        503,
+                        {'error': 'Database temporarily unavailable'}
+                    )
 
+            with LOCK:
+                tasks = [dict(task) for task in TASKS]
             return self.respond(200, {'tasks': tasks})
 
         files = {
-            '/': (
-                'index.html',
-                'text/html; charset=utf-8'
-            ),
+            '/': ('index.html', 'text/html; charset=utf-8'),
             '/static/styles.css': (
                 'static/styles.css',
                 'text/css; charset=utf-8'
@@ -115,7 +201,6 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(404, {'error': 'Not found'})
 
         filename, content_type = files[path]
-
         return self.send_bytes(
             200,
             (ROOT / filename).read_bytes(),
@@ -141,18 +226,45 @@ class Handler(BaseHTTPRequestHandler):
                 {'error': 'Title must contain 1–120 characters'}
             )
 
+        title = title.strip()
+
+        if DATABASE_URL:
+            try:
+                with closing(get_db_connection()) as connection:
+                    with connection:
+                        with connection.cursor(
+                            cursor_factory=RealDictCursor
+                        ) as cursor:
+                            cursor.execute(
+                                """
+                                INSERT INTO tasks (title, done)
+                                VALUES (%s, FALSE)
+                                RETURNING id, title, done
+                                """,
+                                (title,)
+                            )
+                            task = dict(cursor.fetchone())
+
+                logger.info('Created task id=%s', task['id'])
+                return self.respond(201, task)
+
+            except psycopg2.Error:
+                logger.exception('Failed to create task in PostgreSQL')
+                return self.respond(
+                    503,
+                    {'error': 'Database temporarily unavailable'}
+                )
+
         with LOCK:
             task = {
                 'id': NEXT_ID,
-                'title': title.strip(),
+                'title': title,
                 'done': False
             }
-
             NEXT_ID += 1
             TASKS.append(task)
 
         logger.info('Created task id=%s', task['id'])
-
         return self.respond(201, task)
 
     def do_PATCH(self):
@@ -174,6 +286,35 @@ class Handler(BaseHTTPRequestHandler):
                 {'error': 'done must be boolean'}
             )
 
+        if DATABASE_URL:
+            try:
+                with closing(get_db_connection()) as connection:
+                    with connection:
+                        with connection.cursor(
+                            cursor_factory=RealDictCursor
+                        ) as cursor:
+                            cursor.execute(
+                                """
+                                UPDATE tasks
+                                SET done = %s
+                                WHERE id = %s
+                                RETURNING id, title, done
+                                """,
+                                (obj['done'], task_id)
+                            )
+                            task = cursor.fetchone()
+
+                if task:
+                    return self.respond(200, dict(task))
+                return self.respond(404, {'error': 'Task not found'})
+
+            except psycopg2.Error:
+                logger.exception('Failed to update task in PostgreSQL')
+                return self.respond(
+                    503,
+                    {'error': 'Database temporarily unavailable'}
+                )
+
         with LOCK:
             for task in TASKS:
                 if task['id'] == task_id:
@@ -193,6 +334,32 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self.respond(404, {'error': 'Not found'})
 
+        if DATABASE_URL:
+            try:
+                with closing(get_db_connection()) as connection:
+                    with connection:
+                        with connection.cursor() as cursor:
+                            cursor.execute(
+                                """
+                                DELETE FROM tasks
+                                WHERE id = %s
+                                RETURNING id
+                                """,
+                                (task_id,)
+                            )
+                            deleted = cursor.fetchone()
+
+                if deleted:
+                    return self.respond(200, {'deleted': task_id})
+                return self.respond(404, {'error': 'Task not found'})
+
+            except psycopg2.Error:
+                logger.exception('Failed to delete task from PostgreSQL')
+                return self.respond(
+                    503,
+                    {'error': 'Database temporarily unavailable'}
+                )
+
         with LOCK:
             for index, task in enumerate(TASKS):
                 if task['id'] == task_id:
@@ -206,6 +373,11 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == '__main__':
+    if DATABASE_URL:
+        initialize_database()
+    else:
+        logger.info('DATABASE_URL not configured; using in-memory storage')
+
     port = int(os.environ.get('PORT', '8080'))
 
     server = ThreadingHTTPServer(
@@ -224,4 +396,3 @@ if __name__ == '__main__':
         pass
     finally:
         server.server_close()
-
