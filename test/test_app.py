@@ -1,4 +1,4 @@
-
+ 
 import importlib.util
 import json
 import os
@@ -18,8 +18,14 @@ import pytest
 current_dir = os.path.dirname(os.path.abspath(__file__))
 
 app_path = os.path.abspath(
-    os.path.join(current_dir, "..", "app", "app.py")
+    os.path.join(
+        current_dir,
+        "..",
+        "devops-task-board",
+        "app.py"
+    )
 )
+
 
 if not os.path.exists(app_path):
     raise FileNotFoundError(

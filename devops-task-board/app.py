@@ -16,7 +16,7 @@ logging.basicConfig(
 )
 
 logger = logging.getLogger('devops-task-board')
-
+logger.setLevel(logging.INFO)
 ROOT = Path(__file__).resolve().parent
 
 TASKS = [
