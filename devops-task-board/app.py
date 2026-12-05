@@ -3,6 +3,9 @@ import logging
 import os
 import sys
 import threading
+import time
+
+from prometheus_client import Counter, Histogram, generate_latest, CONTENT_TYPE_LATEST
 from contextlib import closing
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -32,6 +35,18 @@ TASKS = [
 
 LOCK = threading.Lock()
 NEXT_ID = 4
+
+HTTP_REQUESTS = Counter(
+    'taskboard_http_requests_total',
+    'Total HTTP requests',
+    ['method', 'endpoint', 'status']
+)
+
+HTTP_REQUEST_DURATION = Histogram(
+    'taskboard_http_request_duration_seconds',
+    'HTTP request duration in seconds',
+    ['method', 'endpoint']
+)
 
 
 def get_db_connection():
@@ -124,7 +139,7 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, json.JSONDecodeError):
             return None
 
-    def do_GET(self):
+    def _handle_get(self):
         path = urlparse(self.path).path
 
         if path == '/healthcheck':
@@ -207,7 +222,7 @@ class Handler(BaseHTTPRequestHandler):
             content_type
         )
 
-    def do_POST(self):
+    def _handle_post(self):
         global NEXT_ID
 
         if urlparse(self.path).path != '/api/tasks':
@@ -267,7 +282,7 @@ class Handler(BaseHTTPRequestHandler):
         logger.info('Created task id=%s', task['id'])
         return self.respond(201, task)
 
-    def do_PATCH(self):
+    def _handle_patch(self):
         path = urlparse(self.path).path
 
         if not path.startswith('/api/tasks/'):
@@ -323,7 +338,7 @@ class Handler(BaseHTTPRequestHandler):
 
         return self.respond(404, {'error': 'Task not found'})
 
-    def do_DELETE(self):
+    def _handle_delete(self):
         path = urlparse(self.path).path
 
         if not path.startswith('/api/tasks/'):
@@ -370,6 +385,51 @@ class Handler(BaseHTTPRequestHandler):
                     )
 
         return self.respond(404, {'error': 'Task not found'})
+
+
+    def _observe_request(self, method, handler):
+        start = time.perf_counter()
+        original_send_response = self.send_response
+        status = {'code': 500}
+
+        def tracked_send_response(code, message=None):
+            status['code'] = code
+            return original_send_response(code, message)
+
+        self.send_response = tracked_send_response
+        try:
+            return handler()
+        finally:
+            self.send_response = original_send_response
+            path = urlparse(self.path).path
+            endpoint = (
+                '/api/tasks/{id}'
+                if path.startswith('/api/tasks/')
+                else path
+            )
+            HTTP_REQUESTS.labels(
+                method, endpoint, str(status['code'])
+            ).inc()
+            HTTP_REQUEST_DURATION.labels(
+                method, endpoint
+            ).observe(time.perf_counter() - start)
+
+    def do_GET(self):
+        if urlparse(self.path).path == '/metrics':
+            return self.send_bytes(
+                200, generate_latest(), CONTENT_TYPE_LATEST
+            )
+        return self._observe_request('GET', self._handle_get)
+
+    def do_POST(self):
+        return self._observe_request('POST', self._handle_post)
+
+    def do_PATCH(self):
+        return self._observe_request('PATCH', self._handle_patch)
+
+    def do_DELETE(self):
+        return self._observe_request('DELETE', self._handle_delete)
+
 
 
 if __name__ == '__main__':
