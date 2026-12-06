@@ -17,3 +17,13 @@ venv/
 
 # Trivy vulnerability scan reports
 trivy-report-*.json
+
+# Local monitoring configuration and secrets
+monitoring-values.yaml
+monitoring-values.yaml.backup
+
+# Local Helm chart
+kube-prometheus-stack/
+
+# Startup logs and PID files
+.startup/
