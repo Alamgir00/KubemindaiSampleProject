@@ -96,6 +96,30 @@ def initialize_database():
     logger.info('PostgreSQL database initialized successfully')
 
 
+
+def initialize_database_with_retry(max_attempts=10, initial_delay=2, max_delay=30):
+    """Retry database initialization when PostgreSQL is temporarily unavailable."""
+    for attempt in range(1, max_attempts + 1):
+        try:
+            initialize_database()
+            return
+        except psycopg2.OperationalError as exc:
+            if attempt == max_attempts:
+                logger.exception(
+                    "Database initialization failed after %s attempts",
+                    max_attempts
+                )
+                raise
+
+            delay = min(initial_delay * (2 ** (attempt - 1)), max_delay)
+            logger.warning(
+                "Database unavailable (attempt %s/%s): %s. "
+                "Retrying in %s seconds",
+                attempt, max_attempts, exc, delay
+            )
+            time.sleep(delay)
+
+
 def database_is_ready():
     try:
         with closing(get_db_connection()) as connection:
@@ -434,7 +458,7 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == '__main__':
     if DATABASE_URL:
-        initialize_database()
+        initialize_database_with_retry()
     else:
         logger.info('DATABASE_URL not configured; using in-memory storage')
 

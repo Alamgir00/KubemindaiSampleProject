@@ -17,7 +17,7 @@ spec:
     spec:
       containers:
         - name: devops-task-board
-          image: devops-task-board:v5
+          image: devops-task-board:v6
           imagePullPolicy: Never
           ports:
             - name: http
