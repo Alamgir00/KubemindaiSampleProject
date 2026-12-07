@@ -1,0 +1,13 @@
+NAMESPACE     NAME                                      READY   STATUS    RESTARTS   AGE     LABELS
+app-zone      app-client                                1/1     Running   0          11m     run=app-client
+app-zone      unauthorized-client                       1/1     Running   0          3m16s   run=unauthorized-client
+db-zone       db-server                                 1/1     Running   0          11m     run=db-server
+kube-system   calico-kube-controllers-db57f7644-7hdsz   1/1     Running   0          14m     k8s-app=calico-kube-controllers,pod-template-hash=db57f7644
+kube-system   calico-node-cx5n5                         1/1     Running   0          14m     controller-revision-hash=966dcd557,k8s-app=calico-node,pod-template-generation=1
+kube-system   coredns-559f6c778d-t6sm9                  1/1     Running   0          14m     k8s-app=kube-dns,pod-template-hash=559f6c778d
+kube-system   etcd-calico-lab                           1/1     Running   0          14m     component=etcd,tier=control-plane
+kube-system   kube-apiserver-calico-lab                 1/1     Running   0          14m     component=kube-apiserver,tier=control-plane
+kube-system   kube-controller-manager-calico-lab        1/1     Running   0          14m     component=kube-controller-manager,tier=control-plane
+kube-system   kube-proxy-8wckc                          1/1     Running   0          14m     controller-revision-hash=6f6bf99bf5,k8s-app=kube-proxy,pod-template-generation=1
+kube-system   kube-scheduler-calico-lab                 1/1     Running   0          14m     component=kube-scheduler,tier=control-plane
+kube-system   storage-provisioner                       1/1     Running   0          14m     addonmanager.kubernetes.io/mode=Reconcile,integration-test=storage-provisioner

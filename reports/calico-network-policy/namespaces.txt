@@ -1,0 +1,7 @@
+NAME              STATUS   AGE   LABELS
+app-zone          Active   12m   kubernetes.io/metadata.name=app-zone
+db-zone           Active   12m   kubernetes.io/metadata.name=db-zone
+default           Active   14m   kubernetes.io/metadata.name=default
+kube-node-lease   Active   14m   kubernetes.io/metadata.name=kube-node-lease
+kube-public       Active   14m   kubernetes.io/metadata.name=kube-public
+kube-system       Active   14m   kubernetes.io/metadata.name=kube-system
