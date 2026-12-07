@@ -15,6 +15,8 @@ spec:
       labels:
         app: devops-task-board
     spec:
+      serviceAccountName: devops-task-board
+      automountServiceAccountToken: false
       containers:
       - name: devops-task-board
         image: devops-task-board:v6
