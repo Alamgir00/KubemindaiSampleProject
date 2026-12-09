@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import sys
 import threading
 import urllib.error
 import urllib.request
@@ -22,9 +23,17 @@ pytestmark = pytest.mark.skipif(
 )
 
 APP_PATH = pathlib.Path(__file__).resolve().parents[1] / "devops-task-board" / "app.py"
-SPEC = importlib.util.spec_from_file_location("taskboard_postgres_app", APP_PATH)
-APP = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(APP)
+
+# Reuse the application module loaded by test/test_app.py when the complete
+# test suite is collected. Importing it twice would register Prometheus metrics
+# twice in the default registry and raise a duplicate-timeseries exception.
+APP = sys.modules.get("app_module")
+if APP is None:
+    SPEC = importlib.util.spec_from_file_location("app_module", APP_PATH)
+    APP = importlib.util.module_from_spec(SPEC)
+    sys.modules["app_module"] = APP
+    SPEC.loader.exec_module(APP)
+
 APP.DATABASE_URL = DATABASE_URL
 
 
